@@ -26,6 +26,7 @@ class QcResult:
     """Quality-control decision and diagnostic metrics for one sensor CSV."""
 
     group_id: str
+    motion_type: str
     data_file: str
     ref_file: str
     file_name: str
@@ -59,6 +60,7 @@ def quality_filter_sample(
     fs: int = 100,
     *,
     group_id: str | None = None,
+    motion_type: str | None = None,
     ref_csv: str | Path | None = None,
 ) -> QcResult:
     """Classify a sensor CSV using the first 10 seconds of ``Ut1``/``Ut2``.
@@ -66,24 +68,25 @@ def quality_filter_sample(
     中文规则：
     1. Ut1/Ut2 任一路高频残差 STD > 2.5 mV，判坏。
     2. 两路 STD 之比 > 3，判坏。
-    3. 大于 3 倍 STD 的离群点按比例比较；若两路离群比例都 < 1%，
+    3. 大于 3 倍 STD 的离群点按比例比较；若两路离群比例都 < 3%，
        则这一条视为通过；否则若比例之比 > 3，判坏。
     """
 
     path = Path(sensor_csv)
     gid = group_id or path.stem.removeprefix("multi_")
+    mtype = motion_type or _infer_motion_type(gid)
     ref_path = "" if ref_csv is None else str(Path(ref_csv))
     rows = int(round(10 * fs))
     try:
         df = pd.read_csv(path, nrows=rows)
     except Exception as exc:
-        return _bad(path, f"read error: {exc}", group_id=gid, ref_csv=ref_path)
+        return _bad(path, f"read error: {exc}", group_id=gid, motion_type=mtype, ref_csv=ref_path)
 
     missing = [c for c in ("Ut1(mV)", "Ut2(mV)") if c not in df.columns]
     if missing:
-        return _bad(path, f"missing required columns: {', '.join(missing)}", group_id=gid, ref_csv=ref_path)
+        return _bad(path, f"missing required columns: {', '.join(missing)}", group_id=gid, motion_type=mtype, ref_csv=ref_path)
     if len(df) < rows:
-        return _bad(path, "fewer than 10 seconds of samples", group_id=gid, ref_csv=ref_path)
+        return _bad(path, "fewer than 10 seconds of samples", group_id=gid, motion_type=mtype, ref_csv=ref_path)
 
     t = np.arange(rows, dtype=float) / float(fs)
     try:
@@ -92,7 +95,7 @@ def quality_filter_sample(
         ut1_hf = _poly_residual(t, ut1_raw)
         ut2_hf = _poly_residual(t, ut2_raw)
     except Exception as exc:
-        return _bad(path, f"invalid voltage data: {exc}", group_id=gid, ref_csv=ref_path)
+        return _bad(path, f"invalid voltage data: {exc}", group_id=gid, motion_type=mtype, ref_csv=ref_path)
 
     std_ut1 = float(np.nanstd(ut1_hf))
     std_ut2 = float(np.nanstd(ut2_hf))
@@ -112,11 +115,12 @@ def quality_filter_sample(
         min(outlier_ratio_ut1, outlier_ratio_ut2) + _EPS
     )
     if not both_outlier_ratios_tiny and outlier_ratio_balance > 3.0:
-        reasons.append("outlier proportion ratio > 3 with at least one channel >= 1%")
+        reasons.append("outlier proportion ratio > 3 with at least one channel >= 3%")
 
     status = "bad" if reasons else "good"
     return QcResult(
         group_id=gid,
+        motion_type=mtype,
         data_file=str(path),
         ref_file=ref_path,
         file_name=path.name,
@@ -132,9 +136,18 @@ def quality_filter_sample(
     )
 
 
-def _bad(path: Path, reason: str, *, group_id: str | None = None, ref_csv: str = "") -> QcResult:
+def _bad(
+    path: Path,
+    reason: str,
+    *,
+    group_id: str | None = None,
+    motion_type: str | None = None,
+    ref_csv: str = "",
+) -> QcResult:
+    gid = group_id or path.stem.removeprefix("multi_")
     return QcResult(
-        group_id=group_id or path.stem.removeprefix("multi_"),
+        group_id=gid,
+        motion_type=motion_type or _infer_motion_type(gid),
         data_file=str(path),
         ref_file=ref_csv,
         file_name=path.name,
@@ -148,6 +161,13 @@ def _bad(path: Path, reason: str, *, group_id: str | None = None, ref_csv: str =
         outlier_ratio_ut1=float("nan"),
         outlier_ratio_ut2=float("nan"),
     )
+
+
+def _infer_motion_type(group_id: str) -> str:
+    for name in ("tiaosheng", "wanju", "fuwo", "kaihe", "bobi"):
+        if str(group_id).lower().startswith(name):
+            return name
+    return ""
 
 
 def _poly_residual(t: np.ndarray, signal: np.ndarray) -> np.ndarray:

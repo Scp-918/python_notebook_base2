@@ -36,6 +36,7 @@ __all__ = [
 
 QC_TABLE_COLUMNS = [
     "group_id",
+    "motion_type",
     "data_file",
     "ref_file",
     "file_name",
@@ -273,11 +274,13 @@ def _mode_payload(result: ProtocolModeResult) -> dict[str, Any]:
     return {
         "target_scope": result.target_scope.value,
         "cascade_scheme": result.cascade_scheme.value,
+        "adaptive_filter": result.adaptive_filter,
         "runtime_config": {
             "DEBUG_MODE": bool(result.debug_mode),
             "n_trials": int(result.n_trials),
             "n_repeats": int(result.n_repeats),
             "best_repeat_idx": int(result.best_repeat_idx),
+            "objective_mode": result.objective_mode,
         },
         "best_params": result.best_params.to_dict(),
         "best_aae_bpm": result.best_aae_bpm,
@@ -287,6 +290,7 @@ def _mode_payload(result: ProtocolModeResult) -> dict[str, Any]:
         "adaptive_acc_pct": result.adaptive_acc_pct,
         "param_importance": result.param_importance,
         "trial_history": result.trial_history,
+        "adaptive_stage_summary": _lms_stage_summary(run.frame),
         "lms_stage_summary": _lms_stage_summary(run.frame),
         "segment_info": run.segment_info.to_dict() if run.segment_info is not None else None,
         "alignment_info": run.alignment_info.to_dict() if run.alignment_info is not None else None,
@@ -498,11 +502,14 @@ def _scope_frame(frame: pd.DataFrame, target_scope: TargetScope) -> pd.DataFrame
 
 
 def _lms_stage_summary(frame: pd.DataFrame) -> list[dict[str, Any]]:
-    if frame is None or frame.empty or "lms_stages_json" not in frame.columns:
+    if frame is None or frame.empty:
+        return []
+    column = "adaptive_stages_json" if "adaptive_stages_json" in frame.columns else "lms_stages_json"
+    if column not in frame.columns:
         return []
     out: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
-    for text in frame["lms_stages_json"].dropna().astype(str):
+    for text in frame[column].dropna().astype(str):
         try:
             stages = json.loads(text)
         except json.JSONDecodeError:
@@ -561,6 +568,7 @@ def _empty_result_frame() -> pd.DataFrame:
             "group_id",
             "target_scope",
             "cascade_scheme",
+            "adaptive_filter",
             "window_idx",
             "time_s",
             "segment_label",
@@ -568,6 +576,7 @@ def _empty_result_frame() -> pd.DataFrame:
             "baseline_ppg_hr_bpm",
             "adaptive_hr_bpm",
             "lms_stages_json",
+            "adaptive_stages_json",
             "is_filtered_segment",
             "baseline_abs_err_bpm",
             "adaptive_abs_err_bpm",

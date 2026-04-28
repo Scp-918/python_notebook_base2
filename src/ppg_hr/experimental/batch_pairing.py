@@ -20,7 +20,11 @@ __all__ = [
     "discover_sample_pairs_with_unpaired",
 ]
 
-_SENSOR_RE = re.compile(r"^multi_(?P<motion_id>[A-Za-z0-9_]+)$")
+LEGAL_MOTION_TYPES = ("tiaosheng", "wanju", "fuwo", "kaihe", "bobi")
+_SENSOR_RE = re.compile(
+    r"^multi_(?P<motion_type>tiaosheng|wanju|fuwo|kaihe|bobi)(?P<motion_index>\d+)$",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -28,6 +32,8 @@ class SamplePair:
     """A paired sensor/reference CSV sample."""
 
     motion_id: str
+    motion_type: str
+    motion_index: int
     stem: str
     sensor_csv: Path
     ref_csv: Path
@@ -81,10 +87,16 @@ def discover_sample_pairs_with_unpaired(input_dir: Path) -> PairDiscovery:
                 UnpairedSample(
                     file_name=sensor.name,
                     file_path=sensor,
-                    reason="sensor name does not match multi_<motion_id>.csv",
+                    reason=(
+                        "sensor name does not match "
+                        "multi_<motion_type><index>.csv for legal motion types"
+                    ),
                 )
             )
             continue
+        motion_type = match.group("motion_type").lower()
+        motion_index = int(match.group("motion_index"))
+        motion_id = f"{motion_type}{motion_index}"
         ref_stem = f"{sensor.stem}_ref"
         ref = by_stem.get(ref_stem)
         if ref is None:
@@ -99,7 +111,9 @@ def discover_sample_pairs_with_unpaired(input_dir: Path) -> PairDiscovery:
         paired_ref_stems.add(ref_stem)
         pairs.append(
             SamplePair(
-                motion_id=match.group("motion_id"),
+                motion_id=motion_id,
+                motion_type=motion_type,
+                motion_index=motion_index,
                 stem=sensor.stem,
                 sensor_csv=sensor,
                 ref_csv=ref,

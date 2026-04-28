@@ -26,7 +26,9 @@ from .motion_frequency import estimate_motion_frequency
 from .noncausal_lms import map_delay_to_lms_params, noncausal_lms_filter
 from .preprocess_protocol import PROTOCOL_CHANNELS, ProtocolDataset, resample_protocol_dataset
 from .protocol_search_space import ProtocolTrialParams
+from .rff_lms import noncausal_rff_lms_filter
 from .segmentation import SegmentInfo, detect_activity_segments
+from .volterra import noncausal_volterra_filter
 
 __all__ = [
     "ProtocolRunResult",
@@ -44,6 +46,7 @@ class ProtocolRunResult:
     reason: str
     target_scope: TargetScope
     cascade_scheme: CascadeScheme
+    adaptive_filter: str
     params: ProtocolTrialParams
     objective_aae_bpm: float
     baseline_aae_bpm: float
@@ -73,11 +76,13 @@ def run_protocol_trial(
     cascade_scheme: CascadeScheme | str,
     target_scope: TargetScope | str,
     params: ProtocolTrialParams,
+    adaptive_filter: str | None = None,
 ) -> ProtocolRunResult:
     """Run one concrete protocol trial and return AAE/accuracy metrics."""
 
     scheme = CascadeScheme(cascade_scheme)
     scope = TargetScope(target_scope)
+    filter_type = str(adaptive_filter or params.adaptive_filter or "lms")
     empty = pd.DataFrame()
 
     try:
@@ -88,7 +93,7 @@ def run_protocol_trial(
             return _failed(scope, scheme, params, "cached trial base is incomplete", base.segment_info)
 
         # 中文注释：核心逐窗循环在 _run_windows 中完成，返回每秒一个 HR 估计。
-        frame = _run_windows(base.aligned, scheme, scope, params, base.motion_frequency)
+        frame = _run_windows(base.aligned, scheme, scope, params, base.motion_frequency, filter_type)
         if frame.empty:
             return _failed(
                 scope,
@@ -101,7 +106,7 @@ def run_protocol_trial(
 
         # 中文注释：贝叶斯优化目标、输出图例与结果表中的 AAE/accuracy 只针对实际执行
         # 自适应滤波的时间段计算：motion_only 为运动段，motion_recovery 为运动+恢复段。
-        filtered_mask = _filtered_segment_mask(frame["segment_label"].to_numpy(dtype=str), scope)
+        filtered_mask = _filtered_segment_mask(frame, scope, base.aligned.segment_info)
         if not filtered_mask.any():
             return _failed(
                 scope,
@@ -142,6 +147,7 @@ def run_protocol_trial(
             reason="",
             target_scope=scope,
             cascade_scheme=scheme,
+            adaptive_filter=filter_type,
             params=params,
             objective_aae_bpm=adaptive_aae,
             baseline_aae_bpm=baseline_aae,
@@ -159,6 +165,7 @@ def run_protocol_trial(
             reason=str(exc),
             target_scope=scope,
             cascade_scheme=scheme,
+            adaptive_filter=filter_type,
             params=params,
             objective_aae_bpm=float("inf"),
             baseline_aae_bpm=float("nan"),
@@ -206,6 +213,17 @@ def _get_trial_base(dataset: ProtocolDataset, params: ProtocolTrialParams) -> _T
         return base
 
     aligned = align_ppg_to_ref_hr(ds, segment, params.TW, fs)
+    if aligned.alignment_info.reason:
+        base = _TrialBase(
+            dataset=ds,
+            fs=fs,
+            segment_info=aligned.segment_info,
+            aligned=aligned,
+            motion_frequency=None,
+            failure_reason=f"alignment failed: {aligned.alignment_info.reason}",
+        )
+        cache[key] = base
+        return base
     if aligned.ref_hr_bpm.size == 0:
         base = _TrialBase(
             dataset=ds,
@@ -266,6 +284,7 @@ def _run_windows(
     scope: TargetScope,
     params: ProtocolTrialParams,
     fmove: float,
+    adaptive_filter: str,
 ) -> pd.DataFrame:
     ds: ProtocolDataset = aligned.dataset
     fs = int(ds.fs)
@@ -293,9 +312,17 @@ def _run_windows(
         baseline_hr = extract_plain_fft_hr(norm["ppg_green"], prev_baseline, params, fs)
         prev_baseline = baseline_hr if np.isfinite(baseline_hr) else prev_baseline
 
-        if _label_in_scope(str(label), scope):
+        center_s = float(aligned.window_centers_s[window_idx])
+        if _label_in_scope(str(label), scope, center_s, aligned.segment_info):
             # 中文注释：运动目标段内运行级联自适应滤波，其他段直接用 baseline HR。
-            filtered, penalty_ref, lms_stages = _cascade_filter_window(norm, scheme, params, fmove, fs)
+            filtered, penalty_ref, lms_stages = _cascade_filter_window(
+                norm,
+                scheme,
+                params,
+                fmove,
+                fs,
+                adaptive_filter,
+            )
             adaptive_hr = extract_hr_with_penalty(filtered, penalty_ref, prev_adaptive, params, fs)
         else:
             adaptive_hr = baseline_hr
@@ -309,13 +336,15 @@ def _run_windows(
                 "group_id": ds.sample_stem.removeprefix("multi_"),
                 "target_scope": scope.value,
                 "cascade_scheme": scheme.value,
+                "adaptive_filter": adaptive_filter,
                 "window_idx": window_idx,
-                "time_s": float(aligned.window_centers_s[window_idx]),
+                "time_s": center_s,
                 "segment_label": str(label),
                 "ref_hr_bpm": float(ref_hr),
                 "baseline_ppg_hr_bpm": float(baseline_hr),
                 "adaptive_hr_bpm": float(adaptive_hr),
                 "lms_stages_json": json.dumps(lms_stages, ensure_ascii=False),
+                "adaptive_stages_json": json.dumps(lms_stages, ensure_ascii=False),
             }
         )
     return pd.DataFrame(rows)
@@ -327,6 +356,7 @@ def _cascade_filter_window(
     params: ProtocolTrialParams,
     fmove: float,
     fs: int,
+    adaptive_filter: str,
 ) -> tuple[np.ndarray, np.ndarray, list[dict[str, Any]]]:
     delay_est = estimate_envelope_delays(window, fmove, params.Kstop, fs)
     current = np.asarray(window["ppg_green"], dtype=float)
@@ -341,13 +371,49 @@ def _cascade_filter_window(
                 params,
                 fs,
             )
-            current = noncausal_lms_filter(
-                window[channel],
-                current,
-                M=design.M,
-                K=design.K,
-                mu=design.u,
-            )
+            if adaptive_filter == "volterra":
+                current = noncausal_volterra_filter(
+                    window[channel],
+                    current,
+                    M=design.M,
+                    K=design.K,
+                    mu1=design.u,
+                    alpha_u=float(params.alpha_u),
+                    M2=int(params.M2),
+                    mu_min=float(params.LMS_Mu_Min),
+                )
+                filter_extra = {
+                    "alpha_u": float(params.alpha_u),
+                    "M2": int(params.M2),
+                    "mu1": float(design.u),
+                    "mu2": float(params.alpha_u) * float(design.u),
+                }
+            elif adaptive_filter == "rff_lms":
+                current = noncausal_rff_lms_filter(
+                    window[channel],
+                    current,
+                    M=design.M,
+                    K=design.K,
+                    mu=design.u,
+                    D=int(params.rff_D),
+                    sigma=float(params.rff_sigma),
+                    rff_seed=int(params.rff_seed),
+                    mu_min=float(params.LMS_Mu_Min),
+                )
+                filter_extra = {
+                    "D": int(params.rff_D),
+                    "sigma": float(params.rff_sigma),
+                    "rff_seed": int(params.rff_seed),
+                }
+            else:
+                current = noncausal_lms_filter(
+                    window[channel],
+                    current,
+                    M=design.M,
+                    K=design.K,
+                    mu=design.u,
+                )
+                filter_extra = {}
             stages.append(
                 {
                     "sensor_type": sensor_type,
@@ -361,7 +427,9 @@ def _cascade_filter_window(
                     "M": int(design.M),
                     "K": int(design.K),
                     "mu": float(design.u),
+                    "filter_type": adaptive_filter,
                     "mode": design.mode,
+                    **filter_extra,
                 }
             )
     return current, _penalty_reference(window, delay_est, scheme), stages
@@ -505,14 +573,33 @@ def _normalise_window(window: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     return out
 
 
-def _label_in_scope(label: str, scope: TargetScope) -> bool:
+def _label_in_scope(
+    label: str,
+    scope: TargetScope,
+    center_s: float | None = None,
+    segment_info: SegmentInfo | None = None,
+) -> bool:
     if scope == TargetScope.MOTION_ONLY:
         return label == "motion"
+    if scope == TargetScope.MOTION_POST10:
+        if label == "motion":
+            return True
+        if center_s is None or segment_info is None or not np.isfinite(segment_info.motion_end_s):
+            return False
+        return float(segment_info.motion_end_s) < float(center_s) <= float(segment_info.motion_end_s) + 10.0
     return label in {"motion", "recovery"}
 
 
-def _filtered_segment_mask(labels: np.ndarray, scope: TargetScope) -> np.ndarray:
-    return np.asarray([_label_in_scope(str(label), scope) for label in labels], dtype=bool)
+def _filtered_segment_mask(frame: pd.DataFrame, scope: TargetScope, segment_info: SegmentInfo) -> np.ndarray:
+    labels = frame["segment_label"].to_numpy(dtype=str)
+    centers = frame["time_s"].to_numpy(dtype=float)
+    return np.asarray(
+        [
+            _label_in_scope(str(label), scope, float(center), segment_info)
+            for label, center in zip(labels, centers, strict=True)
+        ],
+        dtype=bool,
+    )
 
 
 def _mean(values: np.ndarray) -> float:
@@ -526,7 +613,7 @@ def _accuracy(abs_err: np.ndarray) -> float:
     arr = arr[np.isfinite(arr)]
     if arr.size == 0:
         return float("nan")
-    return float(np.mean(arr < 5.0) * 100.0)
+    return float(np.mean(arr <= 5.0) * 100.0)
 
 
 def _failed(
@@ -542,6 +629,7 @@ def _failed(
         reason=reason,
         target_scope=scope,
         cascade_scheme=scheme,
+        adaptive_filter=str(params.adaptive_filter),
         params=params,
         objective_aae_bpm=float("inf"),
         baseline_aae_bpm=float("nan"),

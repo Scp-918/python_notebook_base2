@@ -1,0 +1,30 @@
+{
+  "lms": [
+    {
+      "motion_type": "fuwo",
+      "target_scope": "motion_only",
+      "cascade_scheme": "ACC3",
+      "Fs_Target": 25,
+      "TW": 10,
+      "Kstop": 0.3,
+      "max_order": 12,
+      "M_base": 1,
+      "C_scale": 1.5,
+      "K_max": 8,
+      "Spec_Penalty_Width": 0.3,
+      "Spec_Penalty_Weight": 0.1,
+      "smooth_win_len": 3,
+      "hr_range_hz": 0.5,
+      "slew_limit_bpm": 15,
+      "slew_step_bpm": 9,
+      "LMS_Mu_Base": 0.012,
+      "LMS_Mu_Min": 1e-06,
+      "adaptive_filter": "lms",
+      "alpha_u": 0.05,
+      "M2": 3,
+      "rff_D": 100,
+      "rff_sigma": 1.0,
+      "rff_seed": 0
+    }
+  ]
+}

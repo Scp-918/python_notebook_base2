@@ -28,6 +28,7 @@ class AlignmentInfo:
     std_by_delay: dict[float, float]
     ref_shift_s: float
     num_windows: int
+    reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-friendly representation."""
@@ -37,6 +38,7 @@ class AlignmentInfo:
             "std_by_delay": {str(k): float(v) for k, v in self.std_by_delay.items()},
             "ref_shift_s": float(self.ref_shift_s),
             "num_windows": int(self.num_windows),
+            "reason": str(self.reason),
         }
 
 
@@ -73,17 +75,18 @@ def align_ppg_to_ref_hr(
     TW: int | float,
     fs_target: int,
 ) -> AlignedDataset:
-    """Find the best 0--3 s PPG delay and build aligned window metadata."""
+    """Find the best 0--5 s PPG delay at 0.1 s resolution and build metadata."""
 
     if not segment_info.is_valid:
         raise ValueError(f"Cannot align invalid segment info: {segment_info.reason}")
 
     fs = int(fs_target)
     TW = float(TW)
-    delay_grid = np.arange(0.0, 3.0 + 1e-9, 0.5)
+    delay_grid = np.round(np.arange(0.0, 5.0 + 1e-9, 0.1), 1)
     std_by_delay: dict[float, float] = {}
     best_delay = 0.0
     best_std = float("inf")
+    best_num_compare = 0
 
     # 中文注释：参考心率按协议左移 TW/2，相当于和窗口中心对齐。
     ref_seq = _reference_sequence_after_half_window(dataset, TW)
@@ -100,6 +103,32 @@ def align_ppg_to_ref_hr(
         if std < best_std:
             best_std = std
             best_delay = float(delay_s)
+            best_num_compare = int(L)
+
+    print(f"[alignment] {dataset.sample_stem}: best_tdelay_s={best_delay:.1f}")
+    if best_num_compare < 2 or not np.isfinite(best_std):
+        info = AlignmentInfo(
+            best_tdelay_s=best_delay,
+            std_by_delay=std_by_delay,
+            ref_shift_s=TW / 2.0,
+            num_windows=0,
+            reason="rest segment too short for at least 2 comparable alignment windows",
+        )
+        empty_f = np.asarray([], dtype=float)
+        empty_i = np.asarray([], dtype=int)
+        empty_s = np.asarray([], dtype=object)
+        return AlignedDataset(
+            dataset=dataset,
+            segment_info=segment_info,
+            alignment_info=info,
+            window_starts_s=empty_f,
+            window_centers_s=empty_f,
+            segment_labels=empty_s,
+            ref_hr_bpm=empty_f,
+            rest_indices=empty_i,
+            motion_indices=empty_i,
+            recovery_indices=empty_i,
+        )
 
     # 中文注释：找到最佳 Tdelay 后，所有传感器通道统一左移相同样本数。
     shifted_dataset = _left_shift_dataset(dataset, best_delay, fs)

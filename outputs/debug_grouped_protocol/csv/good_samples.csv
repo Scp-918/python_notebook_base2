@@ -1,0 +1,2 @@
+﻿group_id,motion_type,data_file,ref_file,file_name,status,reason,std_ut1,std_ut2,outlier_count_ut1,outlier_count_ut2,outlier_ratio_ut1,outlier_ratio_ut2,is_good
+fuwo3,fuwo,D:\python_notebook_base\testdata\multi_fuwo3.csv,D:\python_notebook_base\testdata\multi_fuwo3_ref.csv,multi_fuwo3.csv,good,ok,0.20505512387129018,0.1521835668422915,26,18,0.026,0.018,True

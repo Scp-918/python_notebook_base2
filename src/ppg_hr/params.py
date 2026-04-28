@@ -33,6 +33,7 @@ class TargetScope(str, Enum):
 
     MOTION_ONLY = "motion_only"
     MOTION_AND_RECOVERY = "motion_recovery"
+    MOTION_POST10 = "motion_post10"
 
 
 @dataclass
@@ -51,6 +52,7 @@ class ProtocolParams:
     penalty_value: float = 999.0
     parallel_repeats: int = 1
     debug_mode: bool = False
+    objective_mode: str = "aae"
 
 
 @dataclass
@@ -66,12 +68,17 @@ class ProtocolSearchParams:
     K_max: list[int] = field(default_factory=lambda: [8, 12, 16, 20, 30])
     Spec_Penalty_Width: list[float] = field(default_factory=lambda: [0.1, 0.2, 0.3])
     Spec_Penalty_Weight: list[float] = field(default_factory=lambda: [0.1, 0.2, 0.4])
-    smooth_win_len: list[int] = field(default_factory=lambda: [3, 5, 7])
+    smooth_win_len: list[int] = field(default_factory=lambda: [3, 5, 7, 9])
     hr_range_hz: list[float] = field(
         default_factory=lambda: [x / 60.0 for x in (15, 20, 25, 30, 35, 40)]
     )
     slew_limit_bpm: list[int] = field(default_factory=lambda: list(range(8, 16)))
     slew_step_bpm: list[int] = field(default_factory=lambda: [5, 7, 9])
+    LMS_Mu_Base: list[float] = field(default_factory=lambda: [0.008, 0.01, 0.012])
+    alpha_u: list[float] = field(default_factory=lambda: [0.01, 0.05, 0.1, 0.2])
+    M2: list[int] = field(default_factory=lambda: [2, 3, 4, 5])
+    rff_D: list[int] = field(default_factory=lambda: [50, 100, 200, 300])
+    rff_sigma: list[float] = field(default_factory=lambda: [0.1, 0.5, 1.0, 2.0, 5.0])
 
     def names(self) -> list[str]:
         """Return active parameter names in stable dataclass order."""
@@ -129,7 +136,7 @@ class SolverParams:
     bp_order: int = 4
 
     # Adaptive filter selection (new in 2026-04)
-    adaptive_filter: str = "lms"  # one of: "lms", "klms", "volterra"
+    adaptive_filter: str = "lms"  # one of: "lms", "volterra", "rff_lms"
     ppg_mode: str = "green"  # one of: "green", "red", "ir"
 
     # Delay-search prefit controls. ``adaptive`` narrows the PPG-vs-motion
@@ -141,13 +148,13 @@ class SolverParams:
     delay_prefit_margin_samples: int = 2
     delay_prefit_min_span_samples: int = 2
 
-    # KLMS-specific parameters (only used when adaptive_filter == "klms")
-    klms_step_size: float = 0.1
-    klms_sigma: float = 1.0
-    klms_epsilon: float = 0.1
-
-    # Volterra-specific parameters (only used when adaptive_filter == "volterra")
-    volterra_max_order_vol: int = 3
+    # Adaptive-filter shared and filter-specific parameters.
+    lms_mu_min: float = 1e-6
+    volterra_alpha_u: float = 0.05
+    volterra_M2: int = 3
+    rff_D: int = 100
+    rff_sigma: float = 1.0
+    rff_seed: int = 0
 
     extras: dict[str, Any] = field(default_factory=dict)
 

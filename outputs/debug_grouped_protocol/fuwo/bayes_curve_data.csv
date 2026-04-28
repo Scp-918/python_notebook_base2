@@ -1,0 +1,2 @@
+﻿motion_type,target_scope,cascade_scheme,adaptive_filter,repeat_idx,trial_idx,objective_value,aae_bpm,accuracy_pct,best_so_far,success,reason
+fuwo,motion_only,ACC3,lms,0,0,62.7906976744186,16.190509175145348,37.2093023255814,62.7906976744186,True,

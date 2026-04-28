@@ -1,0 +1,4 @@
+﻿motion_type,set,group_id,target_scope,cascade_scheme,adaptive_filter,aae_bpm,accuracy_pct,success,reason
+fuwo,train,fuwo3,motion_only,ACC3,lms,16.190509175145348,37.2093023255814,True,
+fuwo,val,fuwo3,motion_only,ACC3,lms,16.190509175145348,37.2093023255814,True,
+fuwo,test,fuwo3,motion_only,ACC3,lms,16.190509175145348,37.2093023255814,True,

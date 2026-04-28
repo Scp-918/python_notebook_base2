@@ -1,0 +1,2 @@
+﻿motion_type,target_scope,cascade_scheme,Fs_Target,TW,Kstop,max_order,M_base,C_scale,K_max,Spec_Penalty_Width,Spec_Penalty_Weight,smooth_win_len,hr_range_hz,slew_limit_bpm,slew_step_bpm,LMS_Mu_Base,LMS_Mu_Min,adaptive_filter,alpha_u,M2,rff_D,rff_sigma,rff_seed
+fuwo,motion_only,ACC3,25,10,0.3,12,1,1.5,8,0.3,0.1,3,0.5,15,9,0.012,1e-06,lms,0.05,3,100,1.0,0

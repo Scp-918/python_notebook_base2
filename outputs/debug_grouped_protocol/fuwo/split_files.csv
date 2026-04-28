@@ -1,0 +1,4 @@
+﻿set,group_id,motion_type,file_name,ref_file
+train,fuwo3,fuwo,multi_fuwo3.csv,multi_fuwo3_ref.csv
+val,fuwo3,fuwo,multi_fuwo3.csv,multi_fuwo3_ref.csv
+test,fuwo3,fuwo,multi_fuwo3.csv,multi_fuwo3_ref.csv
